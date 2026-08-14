@@ -1393,25 +1393,43 @@ async function generateCacheEntryImpl(
           ])
         : timeoutAbortController.signal
 
-      const { prelude } = await prerender(
-        resultPromise,
-        clientReferenceManifest.clientModules,
-        {
-          environmentName: 'Cache',
-          filterStackFrame,
-          signal: abortSignal,
-          temporaryReferences,
-          onError(error) {
-            if (abortSignal.aborted && abortSignal.reason === error) {
-              return undefined
-            }
-
-            return handleError(error)
-          },
+      const detachListeners: Array<
+        [string, EventListenerOrEventListenerObject, any]
+      > = []
+      if (dynamicAccessAbortSignal) {
+        const origAddListener = abortSignal.addEventListener
+        abortSignal.addEventListener = function (type, listener, options) {
+          detachListeners.push([type, listener, options])
+          return origAddListener.call(this, type, listener, options)
         }
-      )
+      }
 
-      clearTimeout(timer)
+      let prelude: ReadableStream<Uint8Array>
+      try {
+        const prerenderResult = await prerender(
+          resultPromise,
+          clientReferenceManifest.clientModules,
+          {
+            environmentName: 'Cache',
+            filterStackFrame,
+            signal: abortSignal,
+            temporaryReferences,
+            onError(error) {
+              if (abortSignal.aborted && abortSignal.reason === error) {
+                return undefined
+              }
+
+              return handleError(error)
+            },
+          }
+        )
+        prelude = prerenderResult.prelude
+      } finally {
+        clearTimeout(timer)
+        for (const [type, listener, options] of detachListeners) {
+          abortSignal.removeEventListener(type, listener, options)
+        }
+      }
 
       if (timeoutAbortController.signal.aborted) {
         // When the timeout is reached we always error the stream. Even for
