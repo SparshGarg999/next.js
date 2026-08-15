@@ -79,10 +79,12 @@ const nextFontGoogleFontLoader: FontLoader = async ({
      */
     const hasCachedCSS = cssCache.has(url)
     // Fetch CSS from Google Fonts or get it from the cache
+    let fetchCssError: any = null
     let fontFaceDeclarations = hasCachedCSS
       ? cssCache.get(url)
       : await fetchCSSFromGoogleFonts(url, fontFamily, isDev).catch((err) => {
           console.error(err)
+          fetchCssError = err
           return null
         })
     if (!hasCachedCSS) {
@@ -91,7 +93,9 @@ const nextFontGoogleFontLoader: FontLoader = async ({
       cssCache.delete(url)
     }
     if (fontFaceDeclarations == null) {
-      nextFontError(`Failed to fetch \`${fontFamily}\` from Google Fonts.`)
+      nextFontError(
+        `Failed to fetch \`${fontFamily}\` from Google Fonts.${fetchCssError?.message ? ` ${fetchCssError.message}` : ''}`
+      )
     }
 
     // CSS Variables may be set on a body tag, ignore them to keep the CSS module pure
@@ -107,11 +111,13 @@ const nextFontGoogleFontLoader: FontLoader = async ({
     const downloadedFiles = await Promise.all(
       fontFiles.map(async ({ googleFontFileUrl, preloadFontFile }) => {
         const hasCachedFont = fontCache.has(googleFontFileUrl)
+        let fetchFileError: any = null
         // Download the font file or get it from cache
         const fontFileBuffer = hasCachedFont
           ? fontCache.get(googleFontFileUrl)
           : await fetchFontFile(googleFontFileUrl, isDev).catch((err) => {
               console.error(err)
+              fetchFileError = err
               return null
             })
         if (!hasCachedFont) {
@@ -120,7 +126,9 @@ const nextFontGoogleFontLoader: FontLoader = async ({
           fontCache.delete(googleFontFileUrl)
         }
         if (fontFileBuffer == null) {
-          nextFontError(`Failed to fetch \`${fontFamily}\` from Google Fonts.`)
+          nextFontError(
+            `Failed to fetch \`${fontFamily}\` from Google Fonts.${fetchFileError?.message ? ` ${fetchFileError.message}` : ''}`
+          )
         }
 
         const ext = /\.(woff|woff2|eot|ttf|otf)$/.exec(googleFontFileUrl)![1]
