@@ -49,6 +49,7 @@ export type AppRouterActionQueue = {
 
   pending: ActionQueueNode | null
   needsRefresh?: boolean
+  wasPreempted?: boolean
   last: ActionQueueNode | null
 }
 
@@ -86,11 +87,20 @@ function runRemainingActions(
     }
   }
 
-  if (actionQueue.pending === null && actionQueue.needsRefresh) {
-    // The queue is idle; flush the refresh requested by a discarded server
-    // action that revalidated data.
-    actionQueue.needsRefresh = false
-    actionQueue.dispatch({ type: ACTION_REFRESH }, setState)
+  if (actionQueue.pending === null) {
+    if (actionQueue.wasPreempted) {
+      actionQueue.wasPreempted = false
+      // When an action is preempted, later actions can update the queue's state without React rendering it.
+      // Once the queue is empty, publish the final state so the UI catches up.
+      startTransition(() => setState(actionQueue.state))
+    }
+
+    if (actionQueue.needsRefresh) {
+      // The queue is idle; flush the refresh requested by a discarded server
+      // action that revalidated data.
+      actionQueue.needsRefresh = false
+      actionQueue.dispatch({ type: ACTION_REFRESH }, setState)
+    }
   }
 }
 
@@ -197,6 +207,7 @@ function dispatchAction(
     // Navigations (including back/forward) take priority over any pending actions.
     // Mark the pending action as discarded (so the state is never applied) and start the navigation action immediately.
     actionQueue.pending.discarded = true
+    actionQueue.wasPreempted = true
 
     // The rest of the current queue should still execute after this navigation.
     // (Note that it can't contain any earlier navigations, because we always put those into `actionQueue.pending` by calling `runAction`)
@@ -380,6 +391,10 @@ function gesturePush(href: string, options?: NavigateOptions): void {
   }
 }
 
+// Tracks the newest HMR refresh generation so that a newer refresh can abort
+// the request of the one it supersedes. Development only.
+let activeHmrRefreshController: AbortController | null = null
+
 /**
  * The app router that is exposed through `useRouter`. These are public API
  * methods. Internal Next.js code should call the lower level methods directly
@@ -486,9 +501,19 @@ export const publicAppRouterInstance: AppRouterInstance = {
       // Reset the known routes table so that route predictions are cleared
       // when routes change during development.
       resetKnownRoutes()
+      let signal: AbortSignal | undefined
+      if (process.env.__NEXT_SERVER_COMPONENTS_HMR_CANCELLATION) {
+        // Abort the superseded generation before scheduling the new one, so its
+        // request is torn down as early as possible. Halting (not rejecting)
+        // makes the abort safe regardless of order.
+        activeHmrRefreshController?.abort()
+        activeHmrRefreshController = new AbortController()
+        signal = activeHmrRefreshController.signal
+      }
       startTransition(() => {
         dispatchAppRouterAction({
           type: ACTION_HMR_REFRESH,
+          signal,
         })
       })
     }

@@ -31,10 +31,10 @@ export function fetchResource(
       },
       (res) => {
         if (res.statusCode !== 200) {
+          const detail = `HTTP ${res.statusCode}`
           reject(
             new Error(
-              errorMessage ||
-                `Request failed: ${url} (status: ${res.statusCode})`
+              errorMessage ? `${errorMessage} (${detail})` : `Request failed: ${url} (${detail})`
             )
           )
           return
